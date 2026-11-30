@@ -13,7 +13,7 @@ import { embedRuns } from "./run/semantic.js";
 import { renderHtmlReport } from "./report/html.js";
 import type { Assessment, Calendar, Host } from "./types.js";
 
-export const VERSION = "0.1.4";
+export const VERSION = "0.1.5";
 export const CONFIRM_ABOVE_CALLS = 60;
 
 export class UsageError extends Error {}
@@ -72,6 +72,8 @@ export interface RunOptions {
   repeats?: number;
   concurrency?: number;
   temperature?: number;
+  /** Reasoning effort sent to every model in the run (overrides the samples'); models that reject it run without it. */
+  reasoningEffort?: string;
   prices?: string;
   judge?: string;
   /** Embedding model (provider:model) for the meaning-based similarity check. */
@@ -136,8 +138,8 @@ export async function runCore(o: RunOptions, hooks: { onPlan?: (p: RunPlan) => v
   const per = estimateRun(samples, repeats, prices, [baseline.spec, candidates[0].spec]);
   // The baseline is called once even with several candidates (later candidates reuse it from the cache).
   const specs = [baseline.spec, ...candidates.map((c) => c.spec)];
-  const totalCalls = cache ? uncachedCalls(samples, specs, repeats, undefined, o.temperature) : per.calls * candidates.length;
-  const calls = cache ? uncachedCalls(samples, specs, repeats, cache, o.temperature) : totalCalls;
+  const totalCalls = cache ? uncachedCalls(samples, specs, repeats, undefined, o.temperature, o.reasoningEffort) : per.calls * candidates.length;
+  const calls = cache ? uncachedCalls(samples, specs, repeats, cache, o.temperature, o.reasoningEffort) : totalCalls;
   const cachedCalls = totalCalls - calls;
   const costScale = per.calls ? calls / (per.calls * candidates.length) : 0;
   const judgeCalls = judge ? judgeCallCount(samples.length, repeats) * candidates.length : 0;
@@ -162,6 +164,7 @@ export async function runCore(o: RunOptions, hooks: { onPlan?: (p: RunPlan) => v
       repeats,
       concurrency,
       temperature: o.temperature,
+      reasoningEffort: o.reasoningEffort,
       toolVersion: VERSION,
       cache,
       onProgress: (d, t) => hooks.onProgress?.(candidate.spec, d, t),

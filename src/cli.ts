@@ -49,10 +49,13 @@ run options:
                             If the old model is already gone, candidates are judged on their own against each
                             sample's expected output (expect.match / expect.notMatch).
                             Providers: ${SUPPORTED_PROVIDERS.join(", ")}
+                            openai-responses:<model> calls OpenAI's Responses API instead of Chat Completions.
   --samples <file>          Samples file (default: modelshift-samples.jsonl)
   --repeats <n>             Runs per sample per model (default 3; the baseline repeats form the noise floor)
   --concurrency <n>         Parallel requests (default 4)
   --temperature <t>         Override sample temperatures
+  --reasoning-effort <e>    Send this OpenAI reasoning effort (none, low, medium, high...) to every model,
+                            overriding the samples'. Models that reject it run without it, and the report says so.
   --prices <file>           JSON {"provider:model": {"input": usdPer1M, "output": usdPer1M}} for cost comparison
   --judge <provider:model>  Also ask an LLM judge whether each answer is an acceptable substitute for the
                             baseline's (for open-ended outputs). Calibrated against the baseline's agreement
@@ -77,7 +80,7 @@ report options:
 `;
 
 const BOOL_FLAGS = new Set(["--live", "--probe", "--json", "--markdown", "--include-markdown", "--no-redact", "--yes", "--no-cache", "--fail-on-unsafe", "-h", "--help", "-v", "--version"]);
-const VALUE_OPTS = new Set(["--cache-dir", "--calendar", "--concurrency", "--embed", "--fail-on", "--from", "--html", "--judge", "--limit", "--out", "--prices", "--providers", "--repeats", "--samples", "--temperature", "--to", "--today"]);
+const VALUE_OPTS = new Set(["--cache-dir", "--calendar", "--concurrency", "--embed", "--fail-on", "--from", "--html", "--judge", "--limit", "--out", "--prices", "--providers", "--repeats", "--samples", "--reasoning-effort", "--temperature", "--to", "--today"]);
 
 function closestOption(t: string): string | undefined {
   const dist = (a: string, b: string) => {
@@ -217,6 +220,7 @@ async function cmdRun(args: Args): Promise<number> {
         repeats: args.opts["--repeats"] !== undefined ? Number(args.opts["--repeats"]) : undefined,
         concurrency: args.opts["--concurrency"] !== undefined ? Number(args.opts["--concurrency"]) : undefined,
         temperature: args.opts["--temperature"] !== undefined ? Number(args.opts["--temperature"]) : undefined,
+        reasoningEffort: args.opts["--reasoning-effort"],
         prices: args.opts["--prices"],
         judge: args.opts["--judge"],
         embed: args.opts["--embed"],

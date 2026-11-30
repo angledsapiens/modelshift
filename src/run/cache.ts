@@ -19,7 +19,8 @@ export class ResponseCache {
   constructor(readonly dir: string) {}
 
   static key(spec: string, req: ChatRequest, slot: number): string {
-    const canonical = JSON.stringify([spec, req.messages, req.tools ?? null, req.temperature ?? null, req.max_tokens ?? null, !!req.json, slot]);
+    // reasoning_effort is appended only when set, so caches from earlier versions stay valid.
+    const canonical = JSON.stringify([spec, req.messages, req.tools ?? null, req.temperature ?? null, req.max_tokens ?? null, !!req.json, slot, ...(req.reasoning_effort !== undefined ? [req.reasoning_effort] : [])]);
     return createHash("sha256").update(canonical).digest("hex");
   }
 

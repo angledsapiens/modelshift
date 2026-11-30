@@ -25,6 +25,8 @@ export interface ChatRequest {
   temperature?: number;
   max_tokens?: number;
   json?: boolean; // ask for a JSON object response where the provider supports it
+  /** OpenAI reasoning effort ("none", "low", "medium", "high"...). Sent only to OpenAI-style APIs; models that reject it get it removed (see COMPAT_FIXES). */
+  reasoning_effort?: string;
 }
 
 export interface ToolCall {
@@ -39,6 +41,8 @@ export interface ChatResponse {
   outputTokens?: number;
   /** Hidden reasoning tokens, included in outputTokens (OpenAI reasoning models). */
   reasoningTokens?: number;
+  /** The model ran a hidden reasoning step (Responses API), even when usage doesn't count its tokens. */
+  reasoned?: boolean;
   latencyMs: number;
   finishReason?: string;
   /** Model the provider reports actually serving the request (may differ from the requested one: redirects/aliases). */
@@ -67,7 +71,7 @@ const OPENAI_COMPATIBLE: Record<string, { base: string; keyEnv: string[] }> = {
   mistral: { base: "https://api.mistral.ai/v1", keyEnv: ["MISTRAL_API_KEY"] },
 };
 
-export const SUPPORTED_PROVIDERS = [...Object.keys(OPENAI_COMPATIBLE), "anthropic", "google", "azure", "bedrock"];
+export const SUPPORTED_PROVIDERS = [...Object.keys(OPENAI_COMPATIBLE), "openai-responses", "anthropic", "google", "azure", "bedrock"];
 
 export function parseSpec(spec: string): { provider: string; model: string } {
   const i = spec.indexOf(":");
@@ -155,9 +159,59 @@ export const COMPAT_FIXES: { id: string; matches: RegExp; applies: (b: Record<st
     fix: (b) => {
       b.reasoning_effort = "none";
     },
-    note: () => `rejects function tools on Chat Completions at its default reasoning effort, so reasoning_effort "none" was sent for requests with tools. Your code needs that setting, or a move to the Responses API (where the model may answer differently: test that separately).`,
+    note: () => `rejects function tools on Chat Completions at its default reasoning effort, so reasoning_effort "none" was sent for requests with tools. Your code needs that setting, or a move to the Responses API (test it with openai-responses:<model>; the model may answer differently there).`,
+  },
+  {
+    id: "reasoning_effort",
+    matches: /unrecognized request argument supplied: reasoning_effort|unsupported parameter: '?reasoning\.effort'?/i,
+    applies: (b) => b.reasoning_effort !== undefined || (b.reasoning as any)?.effort !== undefined,
+    fix: (b) => {
+      delete b.reasoning_effort;
+      delete b.reasoning;
+    },
+    note: (b) => `rejects reasoning effort "${b.reasoning_effort ?? (b.reasoning as any)?.effort}" (it isn't a reasoning model), so the setting was left out. Send it only to the models that accept it.`,
+  },
+  {
+    // Responses API only: max_output_tokens has a floor that Chat Completions' max_tokens doesn't.
+    id: "max_output_tokens_min",
+    matches: /'?max_output_tokens'?: integer below minimum value/i,
+    applies: (b) => typeof b.max_output_tokens === "number" && b.max_output_tokens < 16,
+    fix: (b) => {
+      b.max_output_tokens = 16;
+    },
+    note: (b) => `rejects max_output_tokens ${b.max_output_tokens} (the Responses API minimum is 16), so 16 was sent. Raise the limit in your code. Reasoning models may still return empty answers at 16, because the limit also covers hidden reasoning.`,
+  },
+  {
+    // Responses API only: JSON mode needs "json" in the input messages, and instructions don't count.
+    id: "json_in_instructions",
+    matches: /input messages must contain the word 'json'/i,
+    applies: (b) => typeof b.instructions === "string" && Array.isArray(b.input),
+    fix: (b) => {
+      (b.input as unknown[]).unshift({ role: "developer", content: b.instructions });
+      delete b.instructions;
+    },
+    note: () => `rejects JSON mode when the word "json" is only in instructions (the Responses API checks the input messages), so the system prompt was sent as a developer message in input instead. Your code needs the same change, or "json" in the input.`,
   },
 ];
+
+/** Send, and on a 400 that a known fix covers, apply the fix and retry. Fixes a model needed once are applied up front next time. */
+async function sendWithFixes(send: (body: Record<string, unknown>) => ReturnType<typeof postJson>, body: Record<string, unknown>, learned: Set<string>) {
+  const adjustments: string[] = [];
+  const apply = (f: (typeof COMPAT_FIXES)[number]) => {
+    adjustments.push(f.note(body));
+    f.fix(body);
+  };
+  for (const f of COMPAT_FIXES) if (learned.has(f.id) && f.applies(body)) apply(f);
+  let r = await send(body);
+  for (let i = 0; i < COMPAT_FIXES.length && r.error && r.status === 400; i++) {
+    const f = COMPAT_FIXES.find((c) => c.matches.test(r.error!) && c.applies(body));
+    if (!f) break;
+    learned.add(f.id);
+    apply(f);
+    r = await send(body);
+  }
+  return { r, adj: adjustments.length ? { adjustments } : {} };
+}
 
 function openAICompatible(provider: string, model: string, base: string, headers: Record<string, string>, fetchFn: FetchFn, timeoutMs: number, urlOverride?: string): ChatProvider {
   // Fixes this model has needed once are applied up front for later requests, so each call isn't rejected first.
@@ -172,21 +226,9 @@ function openAICompatible(provider: string, model: string, base: string, headers
       if (req.temperature !== undefined) body.temperature = req.temperature;
       if (req.max_tokens !== undefined) body.max_tokens = req.max_tokens;
       if (req.json) body.response_format = { type: "json_object" };
-      const adjustments: string[] = [];
-      const apply = (f: (typeof COMPAT_FIXES)[number]) => {
-        adjustments.push(f.note(body));
-        f.fix(body);
-      };
-      for (const f of COMPAT_FIXES) if (learned.has(f.id) && f.applies(body)) apply(f);
-      let r = await postJson(fetchFn, urlOverride ?? `${base}/chat/completions`, headers, body, timeoutMs);
-      for (let i = 0; i < COMPAT_FIXES.length && r.error && r.status === 400; i++) {
-        const f = COMPAT_FIXES.find((c) => c.matches.test(r.error!) && c.applies(body));
-        if (!f) break;
-        learned.add(f.id);
-        apply(f);
-        r = await postJson(fetchFn, urlOverride ?? `${base}/chat/completions`, headers, body, timeoutMs);
-      }
-      const adj = adjustments.length ? { adjustments } : {};
+      if (req.reasoning_effort !== undefined) body.reasoning_effort = req.reasoning_effort;
+      const url = urlOverride ?? `${base}/chat/completions`;
+      const { r, adj } = await sendWithFixes((b) => postJson(fetchFn, url, headers, b, timeoutMs), body, learned);
       if (r.error) return { text: "", toolCalls: [], latencyMs: r.latencyMs, error: r.error, ...adj };
       const choice = r.json?.choices?.[0];
       const msg = choice?.message ?? {};
@@ -198,6 +240,58 @@ function openAICompatible(provider: string, model: string, base: string, headers
         reasoningTokens: r.json?.usage?.completion_tokens_details?.reasoning_tokens || undefined,
         latencyMs: r.latencyMs,
         finishReason: choice?.finish_reason,
+        servedModel: typeof r.json?.model === "string" ? r.json.model : undefined,
+        ...adj,
+      };
+    },
+  };
+}
+
+/**
+ * OpenAI's Responses API (POST /v1/responses), addressed as openai-responses:<model>. Same samples as
+ * Chat Completions; the request is translated (system messages become instructions, tools are flattened,
+ * max_tokens becomes max_output_tokens). store is false, so OpenAI doesn't keep the test traffic as stored responses.
+ */
+function openAIResponses(model: string, base: string, headers: Record<string, string>, fetchFn: FetchFn, timeoutMs: number): ChatProvider {
+  const learned = new Set<string>();
+  return {
+    spec: `openai-responses:${model}`,
+    provider: "openai-responses",
+    model,
+    async chat(req) {
+      const instructions = req.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+      const input = req.messages
+        .filter((m) => m.role !== "system")
+        .map((m) => (m.role === "tool" ? { role: "user", content: `[tool result] ${m.content}` } : { role: m.role, content: m.content }));
+      const body: Record<string, unknown> = { model, input, store: false };
+      if (instructions) body.instructions = instructions;
+      if (req.tools?.length)
+        body.tools = req.tools.map((t) => ({ type: "function", name: t.function.name, ...(t.function.description ? { description: t.function.description } : {}), parameters: t.function.parameters ?? { type: "object", properties: {} } }));
+      if (req.temperature !== undefined) body.temperature = req.temperature;
+      if (req.max_tokens !== undefined) body.max_output_tokens = req.max_tokens;
+      if (req.json) body.text = { format: { type: "json_object" } };
+      if (req.reasoning_effort !== undefined) body.reasoning = { effort: req.reasoning_effort };
+      const { r, adj } = await sendWithFixes((b) => postJson(fetchFn, `${base}/responses`, headers, b, timeoutMs), body, learned);
+      if (r.error) return { text: "", toolCalls: [], latencyMs: r.latencyMs, error: r.error, ...adj };
+      const items: any[] = Array.isArray(r.json?.output) ? r.json.output : [];
+      const text = items
+        .filter((o) => o.type === "message")
+        .flatMap((o) => (Array.isArray(o.content) ? o.content : []))
+        .filter((c: any) => c.type === "output_text" && typeof c.text === "string")
+        .map((c: any) => c.text)
+        .join("");
+      const usage = r.json?.usage;
+      const status = r.json?.status;
+      return {
+        text,
+        toolCalls: items.filter((o) => o.type === "function_call").map((o) => ({ name: o.name ?? "", arguments: o.arguments ?? "" })),
+        inputTokens: usage?.input_tokens,
+        outputTokens: usage?.output_tokens,
+        reasoningTokens: usage?.output_tokens_details?.reasoning_tokens || undefined,
+        ...(items.some((o) => o.type === "reasoning") ? { reasoned: true } : {}),
+        latencyMs: r.latencyMs,
+        // "incomplete" carries its reason (max_output_tokens, content_filter); otherwise the response status.
+        finishReason: status === "incomplete" ? (r.json?.incomplete_details?.reason ?? "incomplete") : status,
         servedModel: typeof r.json?.model === "string" ? r.json.model : undefined,
         ...adj,
       };
@@ -422,6 +516,10 @@ export function createProvider(spec: string, opts: { env?: NodeJS.ProcessEnv; fe
   if (provider === "anthropic") return anthropic(model, keyFrom(env, ["ANTHROPIC_API_KEY"], provider), fetchFn, timeoutMs);
   if (provider === "google") return gemini(model, keyFrom(env, ["GEMINI_API_KEY", "GOOGLE_API_KEY"], provider), fetchFn, timeoutMs);
   if (provider === "bedrock") return bedrock(model, bedrockAuth(env), fetchFn, timeoutMs);
+  if (provider === "openai-responses") {
+    const cfg = OPENAI_COMPATIBLE.openai;
+    return openAIResponses(model, cfg.base, { Authorization: `Bearer ${keyFrom(env, cfg.keyEnv, provider)}` }, fetchFn, timeoutMs);
+  }
   if (provider === "azure") {
     // azure:<deployment> with AZURE_OPENAI_ENDPOINT (https://<resource>.openai.azure.com) and AZURE_OPENAI_API_VERSION
     const endpoint = env.AZURE_OPENAI_ENDPOINT;

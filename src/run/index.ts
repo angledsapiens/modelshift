@@ -93,7 +93,7 @@ export async function executeRun(
   samples: Sample[],
   baseline: ChatProvider,
   candidate: ChatProvider,
-  opts: { repeats?: number; concurrency?: number; temperature?: number; onProgress?: (done: number, total: number) => void; toolVersion?: string; cache?: ResponseCache },
+  opts: { repeats?: number; concurrency?: number; temperature?: number; reasoningEffort?: string; onProgress?: (done: number, total: number) => void; toolVersion?: string; cache?: ResponseCache },
 ): Promise<{ meta: RunMeta; runs: SampleRun[] }> {
   const repeats = Math.max(1, opts.repeats ?? 3);
   const meta: RunMeta = { baseline: baseline.spec, candidate: candidate.spec, repeats, startedAt: new Date().toISOString(), toolVersion: opts.toolVersion ?? "dev" };
@@ -105,7 +105,7 @@ export async function executeRun(
     for (const [which, provider] of [["baseline", baseline], ["candidate", candidate]] as const) {
       for (let r = 0; r < repeats; r++) {
         tasks.push(async () => {
-          const req = sampleRequest(s, opts.temperature);
+          const req = sampleRequest(s, opts.temperature, opts.reasoningEffort);
           const res = opts.cache ? await opts.cache.chat(provider, req, r) : await provider.chat(req);
           runs[i][which][r] = res; // by slot, so repeat order is stable across runs and the cache
           opts.onProgress?.(++done, total);
@@ -118,16 +118,17 @@ export async function executeRun(
   return { meta, runs };
 }
 
-export function sampleRequest(s: Sample, temperature?: number) {
-  return { messages: s.messages, tools: s.tools, temperature: temperature ?? s.temperature, max_tokens: s.max_tokens, json: s.json };
+export function sampleRequest(s: Sample, temperature?: number, reasoningEffort?: string) {
+  const effort = reasoningEffort ?? s.reasoning_effort;
+  return { messages: s.messages, tools: s.tools, temperature: temperature ?? s.temperature, max_tokens: s.max_tokens, json: s.json, ...(effort !== undefined ? { reasoning_effort: effort } : {}) };
 }
 
 /** Calls a run still has to make: unique (model, sample, repeat) slots that aren't cached yet. */
-export function uncachedCalls(samples: Sample[], specs: string[], repeats: number, cache?: ResponseCache, temperature?: number): number {
+export function uncachedCalls(samples: Sample[], specs: string[], repeats: number, cache?: ResponseCache, temperature?: number, reasoningEffort?: string): number {
   const seen = new Set<string>();
   let n = 0;
   for (const spec of specs) for (const s of samples) for (let r = 0; r < repeats; r++) {
-    const k = ResponseCache.key(spec, sampleRequest(s, temperature), r);
+    const k = ResponseCache.key(spec, sampleRequest(s, temperature, reasoningEffort), r);
     if (seen.has(k)) continue;
     seen.add(k);
     if (!cache?.has(k)) n++;

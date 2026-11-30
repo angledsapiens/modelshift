@@ -19,7 +19,7 @@ export interface Problem {
 /** Above this share of failed calls on either side, the comparison is too incomplete to trust. */
 export const FAILED_CALLS_BLOCKER = 0.2;
 
-const TRUNCATED = new Set(["length", "max_tokens", "MAX_TOKENS"]);
+const TRUNCATED = new Set(["length", "max_tokens", "MAX_TOKENS", "max_output_tokens"]);
 
 /** Groups error messages so one cause is reported once: "HTTP 429: ... (×12)". */
 export function commonErrors(rs: ChatResponse[], top = 2): string {
@@ -108,14 +108,14 @@ export function findProblems(
     const cut = rs.filter((r) => !r.error && r.finishReason && TRUNCATED.has(r.finishReason));
     if (!cut.length) continue;
     // Reasoning models spend the limit on hidden reasoning first; a small limit then yields an empty answer and no error.
-    const emptyByReasoning = cut.filter((r) => !r.text.trim() && !r.toolCalls.length && (r.reasoningTokens ?? 0) > 0);
+    const emptyByReasoning = cut.filter((r) => !r.text.trim() && !r.toolCalls.length && ((r.reasoningTokens ?? 0) > 0 || r.reasoned));
     out.push({
       severity: "warning",
       title: emptyByReasoning.length
         ? `${emptyByReasoning.length} ${label} answer${emptyByReasoning.length > 1 ? "s were" : " was"} empty: hidden reasoning used the whole token limit`
         : `${cut.length} ${label} answer${cut.length > 1 ? "s were" : " was"} cut off by the token limit`,
       detail: emptyByReasoning.length
-        ? `The model spent the entire output limit on reasoning before writing anything, so it returned an empty answer with no error. Your app will get the same empty answers at this limit. Raise the limit well above the answer's length (it now covers reasoning too), or, for OpenAI reasoning models, send reasoning_effort "none". Then re-run.` +
+        ? `The model spent the entire output limit on reasoning before writing anything, so it returned an empty answer with no error. Your app will get the same empty answers at this limit. Raise the limit well above the answer's length (it now covers reasoning too), or, for OpenAI reasoning models, send reasoning_effort "none" (reasoning: { effort: "none" } on the Responses API). Then re-run.` +
           (cut.length > emptyByReasoning.length ? ` ${cut.length - emptyByReasoning.length} other answer${cut.length - emptyByReasoning.length > 1 ? "s were" : " was"} cut off part-way.` : "")
         : `Cut-off answers can fail JSON or assertion checks for that reason alone. Raise max_tokens in the samples (or the Promptfoo config) and re-run.`,
     });

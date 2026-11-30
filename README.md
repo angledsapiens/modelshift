@@ -195,11 +195,12 @@ modelshift capture logs.jsonl --no-redact
 | Shape | Example |
 |---|---|
 | OpenAI-style request/response log | `{"request": {"messages": [...], "tools": [...], "temperature": 0}, "response": {"choices": [{"message": {...}}]}}` |
+| OpenAI Responses API log | `{"request": {"instructions": "...", "input": "..." or [...], "tools": [...], "reasoning": {"effort": "none"}}, "response": {"output": [...]}}` |
 | Bare request body | `{"messages": [...], "tools": [...], "response_format": {"type": "json_object"}}` |
 | Langfuse-style | `{"input": [...messages] or "prompt text", "output": "..." or {"content": "..."}}` |
 | Simple prompt | `{"prompt": "...", "system": "...", "output": "..."}` |
 
-Tools, temperature, `max_tokens` (or `max_completion_tokens`) and JSON mode are carried over. A logged answer is kept as the sample's `reference`, used mainly when the old model can no longer be called. Lines that can't be understood are skipped and counted.
+Tools, temperature, `max_tokens` (or `max_completion_tokens` / `max_output_tokens`), reasoning effort and JSON mode are carried over. From Responses API logs, `instructions` and developer messages become system messages, function-call results become tool messages, and flat tool definitions are converted to the samples' format. A logged answer is kept as the sample's `reference`, used mainly when the old model can no longer be called. Lines that can't be understood are skipped and counted.
 
 ### `import promptfoo`: reuse Promptfoo tests
 
@@ -247,6 +248,7 @@ modelshift run --from deepinfra:google/gemma-3-12b-it --to deepinfra:google/gemm
 | `--repeats <n>` | 3 | How many times each sample is sent to each model. The baseline's repeats measure its own randomness: the **noise floor**. Use at least 2. |
 | `--concurrency <n>` | 4 | Requests in flight at once. Lower it if you hit rate limits. |
 | `--temperature <t>` | each sample's own | Override every sample's temperature. |
+| `--reasoning-effort <e>` | each sample's own | Send this OpenAI reasoning effort (`none`, `low`, `medium`, `high`...) to every model. Models that reject it (non-reasoning models such as GPT-4o mini) run without it, and the report says so. |
 | `--judge <provider:model>` | off | Add an [LLM judge check](#llm-judge) for open-ended answers. |
 | `--embed <provider:model>` | off | Add a [meaning check](#meaning-semantic) using an embedding model. |
 | `--prices <file>` | off | Price list for a cost comparison: `{"openai:gpt-6-luna": {"input": 1.25, "output": 10}}` in US dollars per million tokens. |
@@ -306,7 +308,8 @@ A samples file is JSONL: one JSON object per line, each a request that can be re
 | `messages` | yes | Chat messages: `system`, `user`, `assistant` and `tool` roles, each with `content`. |
 | `tools` | no | OpenAI-style function tools: `[{"type": "function", "function": {"name", "description", "parameters"}}]`. They are converted for providers that use a different format. |
 | `temperature` | no | Sent as is. When left out, the provider's default is used. `--temperature` overrides it. |
-| `max_tokens` | no | Output limit. When left out, the provider's default is used (Anthropic needs one, so 1024 is sent). |
+| `max_tokens` | no | Output limit. When left out, the provider's default is used (Anthropic needs one, so 1024 is sent). Sent as `max_output_tokens` on the Responses API. |
+| `reasoning_effort` | no | OpenAI reasoning effort, e.g. `"none"`. Sent as `reasoning_effort` (Chat Completions) or `reasoning.effort` (Responses API); other providers ignore it. `--reasoning-effort` overrides it. |
 | `json` | no | Ask for a JSON object where the provider supports a JSON mode (OpenAI-compatible providers, Azure, Google). Bedrock's Converse API has no JSON mode, so there the prompt's own instructions decide. |
 | `reference` | no | The answer logged in production. Used when the old model can't be called (as the judge's reference), and in the similarity check when there's only one old answer to compare. |
 | `expect` | no | Your own rules for a correct answer (below). |
@@ -333,6 +336,7 @@ A sample passes the **assertions** check only when all of its rules pass.
 | Provider | Model format | Credentials (environment variables) | `run` | `scan --live` | `--embed` |
 |---|---|---|---|---|---|
 | OpenAI | `openai:gpt-4o-2024-08-06` | `OPENAI_API_KEY` | ✓ | ✓ | ✓ e.g. `text-embedding-3-small` |
+| OpenAI Responses API | `openai-responses:gpt-6-luna` | `OPENAI_API_KEY` | ✓ | (use `openai`) | (use `openai`) |
 | Anthropic | `anthropic:claude-sonnet-5-5` | `ANTHROPIC_API_KEY` | ✓ | ✓ | ✗ (no embeddings API) |
 | Google Gemini | `google:gemini-2.5-pro` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | ✓ | ✓ | ✓ e.g. `gemini-embedding-001` |
 | Azure OpenAI | `azure:<deployment-name>` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, optional `AZURE_OPENAI_API_VERSION` (default `2024-10-21`) | ✓ | calendar only | ✓ |
@@ -343,6 +347,8 @@ A sample passes the **assertions** check only when all of its rules pass.
 | Fireworks | `fireworks:accounts/fireworks/models/...` | `FIREWORKS_API_KEY` | ✓ | ✓ | ✓ if the host offers embeddings |
 | Groq | `groq:llama-3.3-70b-versatile` | `GROQ_API_KEY` | ✓ | ✓ | ✓ if the host offers embeddings |
 | OpenRouter | `openrouter:openai/gpt-4o` | `OPENROUTER_API_KEY` | ✓ | ✓ (no key needed) | ✓ if the host offers embeddings |
+
+`openai:` calls Chat Completions and `openai-responses:` calls the [Responses API](#the-openai-responses-api), so you can test a model on the API your code uses, or test the move from one to the other.
 
 `scan` without `--live` needs no keys at all. It also recognises IDs from Cohere and DeepSeek, which are checked against the calendar.
 
@@ -356,9 +362,29 @@ Newer models sometimes reject request settings that older ones accepted. When th
 |---|---|---|
 | `temperature` (e.g. GPT-6 Luna rejects 0 at its default reasoning effort) | No temperature, so the model's default is used | Remove `temperature`, or (GPT-6 Luna) send `reasoning_effort: "none"`, which allows it again. Either way answers may vary more between runs, which the report's noise checks take into account. |
 | `max_tokens` (it asks for `max_completion_tokens`) | `max_completion_tokens` with the same value | Rename the setting. On reasoning models the limit also covers hidden reasoning tokens, so raise it if answers come back cut short. |
-| Function tools on Chat Completions at the default reasoning effort | `reasoning_effort: "none"` on requests with tools | Send `reasoning_effort: "none"`, or move to the Responses API. The model may answer differently there, so test that separately. |
+| Function tools on Chat Completions at the default reasoning effort | `reasoning_effort: "none"` on requests with tools | Send `reasoning_effort: "none"`, or move to the Responses API (test it with `openai-responses:`). |
+| Reasoning effort (models that don't reason, e.g. GPT-4o mini) | The request without it | Send reasoning effort only to the models that accept it. |
+| `max_output_tokens` below 16 (Responses API only) | 16 | Raise the limit. On reasoning models, 16 can still be used up by hidden reasoning. |
+| JSON mode when the word "json" is only in `instructions` (Responses API only) | The system prompt as a `developer` message in `input` | Move the instruction into `input`, or make sure "json" appears there. |
 
-This applies to OpenAI and the OpenAI-compatible providers (Azure OpenAI, Mistral, DeepInfra, Together AI, Fireworks, Groq and OpenRouter).
+This applies to OpenAI (both APIs) and the OpenAI-compatible providers (Azure OpenAI, Mistral, DeepInfra, Together AI, Fireworks, Groq and OpenRouter).
+
+### The OpenAI Responses API
+
+`openai-responses:<model>` sends the same samples to `POST /v1/responses` instead of Chat Completions. Use it for apps that call `client.responses.create`, or put it on one side of the run to test moving an app from Chat Completions to the Responses API:
+
+```bash
+npx modelshift run --from openai:gpt-4o-mini-2024-07-18 \
+  --to openai-responses:gpt-6-luna --reasoning-effort none
+```
+
+Each request is translated: system messages become `instructions`, function tools are flattened to the Responses format, `max_tokens` becomes `max_output_tokens`, JSON mode becomes `text.format`, and reasoning effort becomes `reasoning.effort`. Tool results are sent as user text, as for Anthropic. Requests are sent with `store: false`, so OpenAI doesn't keep your test traffic as stored responses.
+
+Things that behave differently from Chat Completions, seen on the live API in November 2026:
+
+- An answer cut off by the limit comes back with `status: "incomplete"`. The report shows it as finish reason `max_output_tokens`.
+- On GPT-6 Luna, a limit used up by hidden reasoning returned no text and a usage block with **0** reasoning tokens. modelshift detects the reasoning step from the response's `reasoning` item, so the empty-answer diagnosis still works.
+- `max_output_tokens` has a minimum of 16, and JSON mode needs "json" in the input messages (see the table above).
 
 ### AWS Bedrock in detail
 

@@ -11,6 +11,8 @@ export interface Sample {
   temperature?: number;
   max_tokens?: number;
   json?: boolean;
+  /** OpenAI reasoning effort the app sends ("none", "low"...), from reasoning_effort or the Responses API's reasoning.effort. */
+  reasoning_effort?: string;
   reference?: string;
   /** Per-sample assertions. Patterns are regexes, case-insensitive by default; write "/pattern/flags" to set flags (e.g. "/Total/" is case-sensitive). */
   expect?: Expect;
@@ -29,6 +31,7 @@ export interface Expect {
 
 /** Accepted line shapes:
  *  1. OpenAI-style log:   { request: { messages, tools?, temperature?, response_format? }, response: { choices: [{ message }] } }
+ *     Responses API log:  { request: { input, instructions?, tools?, max_output_tokens?, reasoning? }, response: { output: [...] } }
  *  2. Bare request body:  { messages: [...], tools?, ... , output? }
  *  3. Langfuse-style:     { input: [...messages] | "prompt", output: "..." | { content } }
  *  4. Simple prompt:      { prompt: "...", system?: "...", output?: "..." }
@@ -37,7 +40,9 @@ export function toSample(obj: any, n: number): Sample | undefined {
   if (!obj || typeof obj !== "object") return undefined;
   const req = obj.request ?? obj.body ?? obj;
   let messages: Message[] | undefined;
+  const responsesApi = req !== obj && req.input !== undefined && !Array.isArray(req.messages);
   if (Array.isArray(req.messages)) messages = req.messages;
+  else if (responsesApi) messages = responsesInput(req);
   else if (Array.isArray(obj.input)) messages = obj.input;
   else if (typeof obj.input === "string") messages = [{ role: "user", content: obj.input }];
   else if (obj.input && Array.isArray(obj.input.messages)) messages = obj.input.messages;
@@ -50,17 +55,49 @@ export function toSample(obj: any, n: number): Sample | undefined {
   if (!norm.length) return undefined;
 
   const respMsg = obj.response?.choices?.[0]?.message;
-  const reference = respMsg ? contentToText(respMsg.content) : typeof obj.output === "string" ? obj.output : obj.output?.content !== undefined ? contentToText(obj.output.content) : undefined;
+  const respOut = Array.isArray(obj.response?.output) ? responsesOutputText(obj.response.output) : typeof obj.response?.output_text === "string" ? obj.response.output_text : undefined;
+  const reference = respMsg ? contentToText(respMsg.content) : respOut !== undefined ? respOut : typeof obj.output === "string" ? obj.output : obj.output?.content !== undefined ? contentToText(obj.output.content) : undefined;
 
   const s: Sample = { id: String(obj.id ?? `s${n}`), messages: norm };
-  if (Array.isArray(req.tools) && req.tools.length) s.tools = req.tools;
+  if (Array.isArray(req.tools) && req.tools.length) {
+    // Responses API tools are flat ({ type, name, parameters }); samples use the Chat Completions shape.
+    const tools = req.tools
+      .map((t: any) => (t?.function ? t : t?.type === "function" && t.name ? { type: "function", function: { name: t.name, ...(t.description ? { description: t.description } : {}), ...(t.parameters ? { parameters: t.parameters } : {}) } } : undefined))
+      .filter(Boolean);
+    if (tools.length) s.tools = tools;
+  }
   if (typeof req.temperature === "number") s.temperature = req.temperature;
-  const mt = req.max_tokens ?? req.max_completion_tokens;
+  const mt = req.max_tokens ?? req.max_completion_tokens ?? req.max_output_tokens;
   if (typeof mt === "number") s.max_tokens = mt;
-  if (req.response_format?.type === "json_object" || req.response_format?.type === "json_schema") s.json = true;
+  const effort = req.reasoning_effort ?? req.reasoning?.effort;
+  if (typeof effort === "string") s.reasoning_effort = effort;
+  const fmt = req.response_format?.type ?? req.text?.format?.type;
+  if (fmt === "json_object" || fmt === "json_schema") s.json = true;
   if (reference) s.reference = reference;
   if (obj.expect) s.expect = obj.expect;
   return s;
+}
+
+/** Responses API request: instructions + input (a string, or messages and function-call items) as chat messages. */
+function responsesInput(req: any): any[] {
+  const out: any[] = [];
+  if (typeof req.instructions === "string" && req.instructions) out.push({ role: "system", content: req.instructions });
+  if (typeof req.input === "string") out.push({ role: "user", content: req.input });
+  else if (Array.isArray(req.input))
+    for (const it of req.input) {
+      if (it?.type === "function_call_output") out.push({ role: "tool", content: typeof it.output === "string" ? it.output : JSON.stringify(it.output), ...(it.call_id ? { tool_call_id: it.call_id } : {}) });
+      else if (typeof it?.role === "string") out.push({ role: it.role === "developer" ? "system" : it.role, content: it.content });
+    }
+  return out;
+}
+
+function responsesOutputText(output: any[]): string {
+  return output
+    .filter((o) => o?.type === "message" && Array.isArray(o.content))
+    .flatMap((o) => o.content)
+    .filter((c: any) => c?.type === "output_text")
+    .map((c: any) => c.text ?? "")
+    .join("");
 }
 
 function contentToText(c: unknown): string {
