@@ -40,12 +40,12 @@ const PATTERNS: Pattern[] = [
   // Fireworks account paths
   { family: "open-weight", re: /(accounts\/[\w\-]+\/models\/[\w.\-]+)/g },
   // AWS Bedrock ids (vendor.model-family...), e.g. anthropic.claude-3-5-sonnet-20240620-v1:0, meta.llama3-70b-instruct-v1:0
-  { family: "bedrock", re: /\b((?:(?:us|eu|apac|global|jp|au|ca|us-gov)\.)?(?:anthropic\.claude|meta\.llama|amazon\.(?:titan|nova)|mistral\.(?:mistral|mixtral|pixtral|magistral)|cohere\.(?:command|embed)|ai21\.(?:jamba|j2)|deepseek\.(?:r1|v3)|openai\.gpt-oss|qwen\.qwen|writer\.palmyra|xai\.grok|zai\.glm|moonshot(?:ai)?\.kimi|nvidia\.nemotron|google\.gemma|minimax\.minimax)[\w.\-]*(?::\d+)?)/g },
-  { family: "openai", re: /(?:^|[^\w\-])((?:ft:)?(?:gpt-[0-9][\w.\-]*|chatgpt-[\w.\-]+|gpt-image-[\w.\-]+|gpt-realtime[\w.\-]*|gpt-audio[\w.\-]*|text-embedding-[\w.\-]+|tts-1(?:-hd)?|whisper-1|dall-e-[23]|davinci-002|babbage-002|computer-use-preview[\w.\-]*|sora-2[\w.\-]*)(?::[\w.\-:]*)?)/g },
+  { family: "bedrock", re: /\b((?:(?:us|eu|apac|global|jp|au|ca|us-gov)\.)?(?:anthropic\.claude|meta\.llama|amazon\.(?:titan|nova)|mistral\.(?:mistral|mixtral|pixtral|magistral|devstral|voxtral)|twelvelabs\.(?:marengo|pegasus)|cohere\.(?:command|embed)|ai21\.(?:jamba|j2)|deepseek\.(?:r1|v3)|openai\.gpt-oss|qwen\.qwen|writer\.palmyra|xai\.grok|zai\.glm|moonshot(?:ai)?\.kimi|nvidia\.nemotron|google\.gemma|minimax\.minimax)[\w.\-]*(?::\d+)?)/g },
+  { family: "openai", re: /(?:^|[^\w\-])((?:ft:)?(?:gpt-[0-9][\w.\-]*|chatgpt-[\w.\-]+|gpt-image-[\w.\-]+|gpt-realtime[\w.\-]*|gpt-live[\w.\-]*|gpt-audio[\w.\-]*|text-embedding-[\w.\-]+|tts-1(?:-hd)?|whisper-1|dall-e-[23]|davinci-002|babbage-002|computer-use-preview[\w.\-]*|sora-2[\w.\-]*)(?::[\w.\-:]*)?)/g },
   { family: "openai", re: /^(o[1-9](?:-(?:mini|pro|preview|deep-research))*(?:-\d{4}-\d{2}-\d{2})?)$/g, whole: true },
   { family: "anthropic", re: /(?:^|[^\w\-.])(claude-[a-z0-9][\w.\-]*)/g },
   { family: "google", re: /(?:^|[^\w\-])((?:models\/)?(?:gemini|gemma|imagen|veo)-[\w.\-]+)/g },
-  { family: "mistral", re: /(?:^|[^\w\-])((?:mistral|codestral|pixtral|ministral|magistral|devstral|open-mistral|open-mixtral)-[\w.\-]+)/g },
+  { family: "mistral", re: /(?:^|[^\w\-])((?:mistral|codestral|pixtral|ministral|magistral|devstral|voxtral|open-mistral|open-mixtral)-[\w.\-]+)/g },
   { family: "cohere", re: /(?:^|[^\w\-])(command-(?:r|a|light|nightly|r7b)[\w.\-]*)/g },
   { family: "deepseek", re: /(?:^|[^\w\-])(deepseek-(?:chat|reasoner|coder|v\d|r\d)[\w.\-]*)/g },
 ];
@@ -118,6 +118,18 @@ const HOST_SIGNALS: [Host, RegExp][] = [
   ["groq", /groq\.com|GROQ_API_KEY|from groq import|['"]groq-sdk['"]/i],
   ["openrouter", /openrouter/i],
 ];
+
+/** Signs that a file talks to Azure OpenAI, whose retirement dates differ from OpenAI's own API. */
+const AZURE_SIGNAL = /AzureOpenAI|AsyncAzureOpenAI|AzureChatOpenAI|openai\.azure\.com|AZURE_OPENAI|azure_endpoint|azure_deployment|Microsoft\.CognitiveServices|services\.ai\.azure\.com|cognitiveservices\.azure\.com|@azure\/openai|azure-ai-openai|\bazure:/i;
+
+export function usesAzureOpenAI(text: string): boolean {
+  return AZURE_SIGNAL.test(text);
+}
+
+/** Bedrock cross-Region inference profiles prefix the model id ("us.", "eu.", "global."...); the calendar lists the bare id. */
+export function stripBedrockProfile(id: string): string {
+  return id.replace(/^(?:us-gov|us|eu|apac|global|jp|au|ca)\./, "");
+}
 
 export function detectHosts(text: string): Host[] {
   return HOST_SIGNALS.filter(([, re]) => re.test(text)).map(([h]) => h);

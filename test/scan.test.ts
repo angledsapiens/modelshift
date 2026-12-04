@@ -83,8 +83,50 @@ test("every calendar entry has a provider source and valid dates", () => {
     if (e.shutdown) assert.match(e.shutdown, /^\d{4}-\d{2}-\d{2}$/);
     assert.ok(e.ids.length > 0);
   }
-  const all = cal.entries.flatMap((e) => e.ids.map((i) => i.toLowerCase()));
-  assert.equal(new Set(all).size, all.length, "duplicate id across calendar entries");
+  // Azure OpenAI reuses OpenAI's model names with its own dates, so ids are unique within each namespace.
+  for (const azure of [false, true]) {
+    const all = cal.entries.filter((e) => (e.provider === "azure") === azure).flatMap((e) => e.ids.map((i) => i.toLowerCase()));
+    assert.equal(new Set(all).size, all.length, `duplicate id across ${azure ? "Azure" : "non-Azure"} calendar entries`);
+  }
+});
+
+test("code that talks to Azure OpenAI gets Azure's retirement dates", () => {
+  const cal = loadCalendar();
+  const today = "2026-12-04";
+  const azure = scanText(`from openai import AzureOpenAI
+client = AzureOpenAI(azure_endpoint=ep)
+m = "gpt-4o-2024-08-06"`, "a.py", ".py");
+  assert.equal(azure[0].azure, true);
+  const a = assess(azure, cal, today)[0];
+  assert.equal(a.shutdown, "2027-04-14"); // OpenAI's own API: 2027-01-14
+  assert.equal(a.replacement, "gpt-5.1");
+  assert.match(a.source!, /learn\.microsoft\.com/);
+  assert.match(a.note!, /Azure OpenAI schedule/);
+
+  // Same id used both ways: OpenAI's date, with Azure's in the note.
+  const plain = scanText(`m = "gpt-4o-2024-08-06"`, "b.py", ".py");
+  const mixed = assess([...azure, ...plain], cal, today)[0];
+  assert.equal(mixed.shutdown, "2027-01-14");
+  assert.match(mixed.note!, /Azure OpenAI, which retires it on 2027-04-14/);
+
+  // OpenAI-only code is unchanged.
+  assert.equal(assess(plain, cal, today)[0].shutdown, "2027-01-14");
+
+  // An id OpenAI retires but Azure doesn't (yet): not flagged for Azure-only code, with a note.
+  const azureLuna = assess(scanText(`AzureOpenAI()
+"gpt-5-mini-2025-08-07"`, "c.py", ".py"), cal, today)[0];
+  assert.equal(azureLuna.status, "ok");
+  assert.match(azureLuna.note!, /OpenAI's own API retires it on 2026-12-11/);
+});
+
+test("Bedrock inference-profile ids and newly listed families are matched", () => {
+  const cal = loadCalendar();
+  const f = scanText(`ids = ["us.anthropic.claude-sonnet-4-5-20250929-v1:0", "mistral.voxtral-small-24b-2507", "gpt-live-1", "voxtral-mini-tts-2603"]`, "d.py", ".py");
+  const byId = new Map(assess(f, cal, "2026-12-04").map((a) => [a.id, a]));
+  assert.equal(byId.get("us.anthropic.claude-sonnet-4-5-20250929-v1:0")?.shutdown, "2027-04-08");
+  assert.equal(byId.get("mistral.voxtral-small-24b-2507")?.shutdown, "2027-03-30");
+  assert.equal(byId.get("gpt-live-1")?.shutdown, "2027-06-01");
+  assert.equal(byId.get("voxtral-mini-tts-2603")?.shutdown, "2027-04-30");
 });
 
 test("scanText ignores very long lines", () => {

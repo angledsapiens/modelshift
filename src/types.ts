@@ -18,6 +18,7 @@ export interface Finding {
   id: string; // normalized id used for lookups
   family: Family;
   hosts: Host[]; // inference hosts referenced in the same file
+  azure?: boolean; // the file talks to Azure OpenAI (Azure has its own retirement dates)
 }
 
 export interface RetirementEntry {

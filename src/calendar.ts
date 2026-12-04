@@ -13,10 +13,13 @@ export function loadCalendar(path: string = defaultCalendarPath()): Calendar {
   return cal;
 }
 
-/** Map of lower-cased id -> entry, for O(1) lookups. */
-export function indexCalendar(cal: Calendar): Map<string, RetirementEntry> {
+/**
+ * Map of lower-cased id -> entry, for O(1) lookups. Azure OpenAI uses OpenAI's model names with its own
+ * dates, so it has a separate index: indexCalendar(cal) covers every other provider, indexCalendar(cal, "azure") Azure.
+ */
+export function indexCalendar(cal: Calendar, provider?: "azure"): Map<string, RetirementEntry> {
   const map = new Map<string, RetirementEntry>();
-  for (const e of cal.entries) for (const id of e.ids) map.set(id.toLowerCase(), e);
+  for (const e of cal.entries) if ((e.provider === "azure") === (provider === "azure")) for (const id of e.ids) map.set(id.toLowerCase(), e);
   return map;
 }
 

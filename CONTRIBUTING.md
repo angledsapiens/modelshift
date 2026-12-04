@@ -17,6 +17,9 @@ Every entry in `data/retirements.json` must cite an **official source**: the pro
 3. If the provider isn't in the top-level `sources` map yet, add its official deprecations page there. Put the exact page you used in your pull request description.
 4. Update the top-level `updated` date.
 5. Run `npm test`. One test checks that every entry's provider has a source and that the dates are valid.
+6. Run `node scripts/check-sources.mjs --update` to record what the source pages look like now, so the weekly check only reports later changes. Commit `data/source-fingerprints.json` with your change.
+
+Azure OpenAI entries use `provider: "azure"` and ids written as `<model>-<version>` (for example `gpt-4o-2024-08-06`). They live in their own namespace, so they can repeat OpenAI's ids with different dates. Bedrock entries use the bare model id, without a cross-Region prefix such as `us.`.
 
 If a provider moves a date, edit the existing entry rather than adding a second one, and mention the change in your pull request description.
 

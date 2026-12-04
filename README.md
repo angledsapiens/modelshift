@@ -339,7 +339,7 @@ A sample passes the **assertions** check only when all of its rules pass.
 | OpenAI Responses API | `openai-responses:gpt-6-luna` | `OPENAI_API_KEY` | ✓ | (use `openai`) | (use `openai`) |
 | Anthropic | `anthropic:claude-sonnet-5-5` | `ANTHROPIC_API_KEY` | ✓ | ✓ | ✗ (no embeddings API) |
 | Google Gemini | `google:gemini-2.5-pro` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | ✓ | ✓ | ✓ e.g. `gemini-embedding-001` |
-| Azure OpenAI | `azure:<deployment-name>` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, optional `AZURE_OPENAI_API_VERSION` (default `2024-10-21`) | ✓ | calendar only | ✓ |
+| Azure OpenAI | `azure:<deployment-name>` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, optional `AZURE_OPENAI_API_VERSION` (default `2024-10-21`) | ✓ | calendar only (Azure's own dates) | ✓ |
 | AWS Bedrock | `bedrock:<model id, inference profile or ARN>` | `AWS_REGION` plus `AWS_BEARER_TOKEN_BEDROCK`, or `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` (+ `AWS_SESSION_TOKEN`) | ✓ | ✓ (flags LEGACY models) | ✓ Titan and Cohere |
 | Mistral | `mistral:mistral-large-latest` | `MISTRAL_API_KEY` | ✓ | ✓ | ✓ `mistral-embed` |
 | DeepInfra | `deepinfra:google/gemma-3-27b-it` | `DEEPINFRA_API_KEY` or `DEEPINFRA_TOKEN` | ✓ | ✓ (no key needed) | ✓ e.g. `BAAI/bge-m3` |
@@ -743,7 +743,10 @@ Each entry shows the replacement the provider recommends (when there is one), ev
 ### How the checks work
 
 1. **Find model IDs.** Model IDs are recognised in string literals and config values by provider-specific patterns: OpenAI, Anthropic, Google, Mistral, Cohere, DeepSeek and Bedrock IDs, and `org/model` IDs for open-weight models. Fine-tuned OpenAI models (`ft:gpt-4o-mini-...`) follow their base model. Gateway IDs like `openai/gpt-4o-mini` are resolved to the real model.
-2. **Check the retirement calendar.** [`data/retirements.json`](data/retirements.json) is copied from the providers' official deprecation pages, and every entry cites its source.
+2. **Check the retirement calendar.** [`data/retirements.json`](data/retirements.json) is copied from the providers' official deprecation and lifecycle pages, and every entry cites its source. It covers OpenAI, Azure OpenAI, Anthropic, Google, Amazon Bedrock and Mistral.
+   - **Azure OpenAI** retires models on its own schedule: sometimes months after OpenAI's own API (`gpt-4o-2024-08-06`: 14 Apr 2027 vs 14 Jan 2027), sometimes before it (`o3-2025-04-16`: 19 Nov 2026 vs 11 Dec 2026). A file that talks to Azure (an `AzureOpenAI` client, an `openai.azure.com` endpoint, `AZURE_OPENAI_*` settings and the like) gets Azure's date; an ID used both ways gets OpenAI's date with Azure's in the note. Every Azure model has a retirement date, so the calendar lists Azure models that are deprecated, legacy or preview, or retire within about six months.
+   - **Bedrock** end-of-life dates can differ by Region: the calendar uses the earliest and the note lists the others. Cross-Region inference profile IDs (`us.anthropic...`, `eu.`, `global.`) are looked up without the prefix.
+   - A [weekly job](.github/workflows/calendar-check.yml) compares every source page with what the calendar was last built from and opens an issue when model IDs or dates appear or disappear.
 3. **Live check (`--live`).** Each relevant provider's model-list endpoint is read with your key. An open-weight ID is only checked against hosts your code actually references, because ID formats differ between hosts and guessing would cause false alarms.
 4. **Probe (`--probe`).** For models missing from a list, modelshift sends one request with a 1-token answer and reads the `model` field the host reports. The result is *missing* (a real model-not-found), *silently redirected* (another model answered), or *still served* (only missing from the list). Each probe costs a fraction of a cent.
 
@@ -927,7 +930,8 @@ Outputs: `status` (`ok` or `flagged`), `markdown` (path to the summary) and, for
 - **One turn at a time.** Each sample is one request. Multi-turn conversations are replayed with the logged history, not as a live conversation, and tool results aren't fed back.
 - **Tool arguments** aren't compared yet, only which tools were called.
 - **Bedrock has no JSON mode** in the Converse API, so JSON-mode samples rely on the prompt there.
-- **The calendar** is only as current as its last update; `--live` and `--probe` catch what it misses.
+- **The calendar** is only as current as its last update (a weekly job flags source changes for a human to apply); `--live` and `--probe` catch what it misses.
+- **Azure deployments** are named by you, so `scan` only knows the model when the code or config names it. Azure dates apply when the file shows it talks to Azure.
 
 ---
 
