@@ -1,11 +1,13 @@
 import type { Assessment, Family, Host } from "../types.js";
 import { bedrockAuth } from "../providers/aws.js";
+import { daysBetween, todayIso } from "../calendar.js";
 
 /**
  * Live check: ask each provider which models it serves right now, and flag ids the
  * repo uses that are no longer listed (or carry a deprecation/expiry field).
- * This catches silent removals on inference hosts (e.g. DeepInfra publishes no
- * deprecation page and its /models objects have no deprecation field).
+ * This catches removals the calendar doesn't know about. DeepInfra's OpenAI-compatible
+ * model list has no deprecation field, but its public catalogue (/models/list) records
+ * each deprecation date and the model requests are forwarded to afterwards: both are read.
  */
 
 export type ProviderName = Host | "openai" | "anthropic" | "google" | "mistral" | "bedrock";
@@ -70,6 +72,26 @@ const BEDROCK_PROFILE = /^(us|eu|apac|global|jp|au|ca|us-gov)\./;
 export interface LiveModel {
   id: string;
   deprecation?: string; // any deprecation / expiry signal the provider exposes
+  /** Host catalogue: the date (YYYY-MM-DD) the host deprecates the model, after which it forwards requests. */
+  deprecatedOn?: string;
+  /** Host catalogue: the model requests are forwarded to after deprecation. */
+  replacedBy?: string;
+}
+
+/** DeepInfra's public catalogue: every model, with a deprecation timestamp and the replacement it forwards to. */
+const DEEPINFRA_CATALOGUE = "https://api.deepinfra.com/models/list";
+
+export function parseDeepInfraCatalogue(body: unknown): Map<string, LiveModel> {
+  const map = new Map<string, LiveModel>();
+  if (!Array.isArray(body)) return map;
+  for (const m of body as Record<string, unknown>[]) {
+    const name = typeof m.model_name === "string" ? m.model_name : undefined;
+    const ts = typeof m.deprecated === "number" ? m.deprecated : undefined;
+    if (!name || !ts) continue;
+    const id = name.toLowerCase();
+    map.set(id, { id, deprecatedOn: new Date(ts * 1000).toISOString().slice(0, 10), ...(typeof m.replaced_by === "string" && m.replaced_by ? { replacedBy: m.replaced_by } : {}) });
+  }
+  return map;
 }
 
 export interface ProviderResult {
@@ -78,6 +100,8 @@ export interface ProviderResult {
   skipped?: string; // reason, e.g. missing key
   error?: string;
   models?: Map<string, LiveModel>;
+  /** How many models the provider's list returned (models can also hold catalogue-only entries). */
+  listed?: number;
 }
 
 type FetchLike = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
@@ -138,7 +162,17 @@ export async function fetchProvider(def: ProviderDef, env: NodeJS.ProcessEnv, fe
       if (def.name === "google" && typeof body.nextPageToken === "string") url = `${def.url}&pageToken=${encodeURIComponent(body.nextPageToken)}`;
       if (def.name === "anthropic" && body.has_more && typeof body.last_id === "string") url = `${def.url}&after_id=${encodeURIComponent(body.last_id)}`;
     }
-    return { provider: def.name, ok: true, models };
+    const listed = models.size;
+    if (def.name === "deepinfra") {
+      // Best effort: without the catalogue, models are still checked against the list (and --probe).
+      try {
+        const res = await fetchFn(DEEPINFRA_CATALOGUE, { signal: AbortSignal.timeout(20_000) });
+        if (res.ok) for (const [k, v] of parseDeepInfraCatalogue(await res.json())) models.set(k, { ...models.get(k), ...v });
+      } catch {
+        /* ignore */
+      }
+    }
+    return { provider: def.name, ok: true, models, listed };
   } catch (e) {
     return { provider: def.name, ok: false, error: (e as Error).message };
   }
@@ -180,24 +214,50 @@ function liveKey(a: Assessment): string[] {
 
 export async function liveCheck(
   assessments: Assessment[],
-  opts: { env?: NodeJS.ProcessEnv; fetchFn?: FetchLike; only?: ProviderName[]; repoHosts?: Host[]; probe?: boolean; probeFn?: ProbeFn } = {},
+  opts: { env?: NodeJS.ProcessEnv; fetchFn?: FetchLike; only?: ProviderName[]; repoHosts?: Host[]; probe?: boolean; probeFn?: ProbeFn; today?: string } = {},
 ): Promise<{ assessments: Assessment[]; results: ProviderResult[] }> {
   const env = opts.env ?? process.env;
   const fetchFn = opts.fetchFn ?? (globalThis.fetch as unknown as FetchLike);
   const repoHosts = opts.repoHosts ?? [];
+  const today = opts.today ?? todayIso();
   const needed = new Set<ProviderName>();
   for (const a of assessments) for (const p of providersFor(a, repoHosts)) needed.add(p);
   const defs = PROVIDERS.filter((d) => needed.has(d.name) && (!opts.only || opts.only.includes(d.name)));
   const results = await Promise.all(defs.map((d) => fetchProvider(d, env, fetchFn)));
   const byName = new Map(results.map((r) => [r.provider, r]));
 
-  const probeTargets: { a: Assessment; p: ProviderName; prev: Assessment["status"]; prevNote?: string }[] = [];
+  const probeTargets: { a: Assessment; p: ProviderName; prev: Assessment["status"]; prevNote?: string; documented?: boolean }[] = [];
   for (const a of assessments) {
     if (a.status === "retired") continue; // already known dead
     for (const p of providersFor(a, repoHosts)) {
       const r = byName.get(p);
       if (!r?.ok || !r.models) continue;
       const hit = liveKey(a).map((k) => r.models!.get(k)).find(Boolean);
+      if (hit?.deprecatedOn) {
+        const days = daysBetween(today, hit.deprecatedOn);
+        const to = hit.replacedBy;
+        if (days > 0) {
+          a.status = "retiring";
+          a.shutdown = hit.deprecatedOn;
+          a.daysLeft = days;
+          a.replacement = to ?? null;
+          a.note = to
+            ? `${p} deprecates this model on ${hit.deprecatedOn}. From then on it forwards requests to "${to}", with no error, so your app would quietly get a different model's answers. Test "${to}" (or another model) and switch deliberately.`
+            : `${p} deprecates this model on ${hit.deprecatedOn} and names no replacement.`;
+        } else if (to) {
+          a.status = "redirected";
+          a.servedAs = to;
+          a.shutdown = hit.deprecatedOn;
+          a.replacement = to;
+          a.note = `${p} deprecated this model on ${hit.deprecatedOn} and now forwards requests to "${to}" (its documented policy). Calls still succeed, with no warning: your app is not running the model it names. Behaviour, quality and cost may have changed.`;
+          probeTargets.push({ a, p, prev: a.status, prevNote: a.note, documented: true });
+        } else {
+          a.status = "flagged";
+          a.note = `${p} deprecated this model on ${hit.deprecatedOn} and names no replacement: calls may fail. Run with --probe to check.`;
+          probeTargets.push({ a, p, prev: a.status, prevNote: a.note, documented: true });
+        }
+        break;
+      }
       if (!hit) {
         probeTargets.push({ a, p, prev: a.status, prevNote: a.note });
         a.status = "unlisted";
@@ -225,7 +285,9 @@ export async function liveCheck(
       } else if (res.served && !sameModel(res.served, t.a.locations[0].rawId)) {
         t.a.status = "redirected";
         t.a.servedAs = res.served;
-        t.a.note = `${t.p} silently serves "${res.served}" when you ask for this model. Your app is not running the model it names: behaviour, quality and cost may have changed without notice.`;
+        t.a.note = t.documented
+          ? `${t.prevNote} Confirmed by probe: "${res.served}" answered.`
+          : `${t.p} silently serves "${res.served}" when you ask for this model. Your app is not running the model it names: behaviour, quality and cost may have changed without notice.`;
       } else if (res.served) {
         t.a.status = t.prev;
         t.a.note = `Not in ${t.p}'s public list, but still served as itself (probe).${t.prevNote ? " " + t.prevNote : ""}`;

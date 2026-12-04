@@ -1,0 +1,156 @@
+{
+  "note": "Raw evidence collected on 2026-12-04 with plain HTTP requests (not through modelshift). API key omitted.",
+  "chatCompletions": {
+    "endpoint": "POST https://api.deepinfra.com/v1/openai/chat/completions",
+    "checkedAt": "2026-12-04T19:10:23.199Z",
+    "results": [
+      {
+        "requested": "google/gemma-2-9b-it",
+        "httpStatus": 200,
+        "date": "Fri, 04 Dec 2026 19:10:24 GMT",
+        "responseModelField": "google/gemma-3-12b-it",
+        "answer": "I'm Gemma, an open-weights AI assistant created by the Gemma team at Google DeepMind.",
+        "usage": {
+          "prompt_tokens": 20,
+          "total_tokens": 42,
+          "completion_tokens": 22,
+          "estimated_cost": 0.0000042999999999999995,
+          "prompt_tokens_details": null
+        },
+        "request": {
+          "model": "google/gemma-2-9b-it",
+          "messages": [
+            {
+              "role": "user",
+              "content": "Which model are you? Answer in one short sentence."
+            }
+          ],
+          "max_tokens": 30,
+          "temperature": 0
+        }
+      },
+      {
+        "requested": "meta-llama/Meta-Llama-3-8B-Instruct",
+        "httpStatus": 200,
+        "date": "Fri, 04 Dec 2026 19:10:25 GMT",
+        "responseModelField": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+        "answer": "I'm Llama, a model designed by Meta.",
+        "usage": {
+          "prompt_tokens": 21,
+          "total_tokens": 32,
+          "completion_tokens": 11,
+          "estimated_cost": 0.0000054,
+          "prompt_tokens_details": null
+        },
+        "request": {
+          "model": "meta-llama/Meta-Llama-3-8B-Instruct",
+          "messages": [
+            {
+              "role": "user",
+              "content": "Which model are you? Answer in one short sentence."
+            }
+          ],
+          "max_tokens": 30,
+          "temperature": 0
+        }
+      },
+      {
+        "requested": "google/gemma-3-12b-it",
+        "httpStatus": 200,
+        "date": "Fri, 04 Dec 2026 19:10:28 GMT",
+        "responseModelField": "google/gemma-3-12b-it",
+        "answer": "I'm Gemma, an open-weights AI assistant, a large language model trained by Google DeepMind.",
+        "usage": {
+          "prompt_tokens": 20,
+          "total_tokens": 43,
+          "completion_tokens": 23,
+          "estimated_cost": 0.00000445,
+          "prompt_tokens_details": null
+        },
+        "request": {
+          "model": "google/gemma-3-12b-it",
+          "messages": [
+            {
+              "role": "user",
+              "content": "Which model are you? Answer in one short sentence."
+            }
+          ],
+          "max_tokens": 30,
+          "temperature": 0
+        }
+      }
+    ]
+  },
+  "responseHeadersOfARedirectedCall": [
+    "HTTP 200",
+    "content-type: application/json",
+    "date: Fri, 04 Dec 2026 19:12:02 GMT",
+    "server: uvicorn",
+    "vary: Origin",
+    "x-request-id: RHOrCtfeC9HjZSJ3f4QKz3uF",
+    "x-robots-tag: noindex",
+    "(no deprecation, sunset or warning header)"
+  ],
+  "openAICompatibleModelList": {
+    "endpoint": "GET https://api.deepinfra.com/v1/openai/models",
+    "models": 169,
+    "containsRequestedIds": {
+      "google/gemma-2-9b-it": false,
+      "meta-llama/Meta-Llama-3-8B-Instruct": false,
+      "google/gemma-3-12b-it": true
+    },
+    "hasDeprecationField": false
+  },
+  "catalogue": {
+    "endpoint": "GET https://api.deepinfra.com/models/list",
+    "models": 415,
+    "deprecated": 187,
+    "deprecatedInLast90Days": 81,
+    "scheduled": [
+      {
+        "model_name": "bosonai/HiggsAudioV2.5",
+        "deprecated_utc": "2026-12-16T18:00:00.000Z",
+        "replaced_by": null
+      },
+      {
+        "model_name": "inworld-ai/realtime-tts-1.5-mini",
+        "deprecated_utc": "2026-12-15T00:00:00.000Z",
+        "replaced_by": "inworld-ai/realtime-tts-2"
+      },
+      {
+        "model_name": "inworld-ai/realtime-tts-1.5-max",
+        "deprecated_utc": "2026-12-15T00:00:00.000Z",
+        "replaced_by": "inworld-ai/realtime-tts-2"
+      },
+      {
+        "model_name": "microsoft/phi-4",
+        "deprecated_utc": "2026-12-31T21:54:21.000Z",
+        "replaced_by": "google/gemma-4-26B-A4B-it"
+      }
+    ],
+    "entries": [
+      {
+        "model_name": "google/gemma-2-9b-it",
+        "deprecated": 1743551605,
+        "deprecated_utc": "2025-04-01T23:53:25.000Z",
+        "replaced_by": "google/gemma-3-12b-it"
+      },
+      {
+        "model_name": "meta-llama/Meta-Llama-3-8B-Instruct",
+        "deprecated": 1778120368,
+        "deprecated_utc": "2026-05-07T02:19:28.000Z",
+        "replaced_by": "meta-llama/Llama-4-Scout-17B-16E-Instruct"
+      },
+      {
+        "model_name": "google/gemma-3-12b-it",
+        "deprecated": null,
+        "deprecated_utc": null,
+        "replaced_by": null
+      }
+    ]
+  },
+  "policy": {
+    "source": "https://docs.deepinfra.com/models (Model deprecation section), read 2026-12-04",
+    "summary": "At least one week of advance notice; an email to recent users of the model; after the deprecation date, inference requests are automatically forwarded to a recommended replacement."
+  }
+}

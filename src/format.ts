@@ -12,7 +12,7 @@ const bold = (s: string) => c(1, s);
 const LABEL: Record<string, string> = {
   retired: "ALREADY SHUT DOWN",
   missing: "NOT SERVED ANYMORE (probe)",
-  redirected: "SILENTLY REDIRECTED (probe)",
+  redirected: "SILENTLY REDIRECTED",
   unlisted: "NOT IN MODEL LIST (live)",
   flagged: "DEPRECATED BY PROVIDER (live)",
   retiring: "RETIRING",
@@ -63,7 +63,7 @@ export function toText(list: Assessment[], results: ProviderResult[], meta: { ro
   out.push(`${risky.length} model id(s) need attention, ${okCount} with no known retirement.`);
   if (meta.live && risky.some((a) => a.status === "unlisted")) out.push(dim("Some models are not in their host's list: add --probe to check whether they fail or are silently redirected."));
   if (meta.live) {
-    for (const r of results) if (r.ok) out.push(dim(`  live: ${r.provider} ✓ (${r.models?.size ?? 0} models listed)`));
+    for (const r of results) if (r.ok) out.push(dim(`  live: ${r.provider} ✓ (${r.listed ?? r.models?.size ?? 0} models listed)`));
     const gaps = liveGaps(list, results);
     if (gaps.length) {
       out.push("");

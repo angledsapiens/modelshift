@@ -1,0 +1,16 @@
+modelshift scan  app  (calendar updated 2026-12-04)
+
+● SILENTLY REDIRECTED  gemma-2-9b-it  
+    actually served: google/gemma-3-12b-it
+    replacement: google/gemma-3-12b-it
+    deepinfra deprecated this model on 2025-04-01 and now forwards requests to "google/gemma-3-12b-it" (its documented policy). Calls still succeed, with no warning: your app is not running the model it names. Behaviour, quality and cost may have changed. Confirmed by probe: "google/gemma-3-12b-it" answered.
+    used at: app.py:10
+
+● SILENTLY REDIRECTED  meta-llama/meta-llama-3-8b-instruct  
+    actually served: meta-llama/Llama-4-Scout-17B-16E-Instruct
+    replacement: meta-llama/Llama-4-Scout-17B-16E-Instruct
+    deepinfra deprecated this model on 2026-05-07 and now forwards requests to "meta-llama/Llama-4-Scout-17B-16E-Instruct" (its documented policy). Calls still succeed, with no warning: your app is not running the model it names. Behaviour, quality and cost may have changed. Confirmed by probe: "meta-llama/Llama-4-Scout-17B-16E-Instruct" answered.
+    used at: app.py:11
+
+2 model id(s) need attention, 1 with no known retirement.
+  live: deepinfra ✓ (169 models listed)

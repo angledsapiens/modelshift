@@ -85,3 +85,37 @@ test("already-retired models are left as retired", async () => {
   const { assessments } = await liveCheck([a("gpt-4-turbo", "gpt-4-turbo", "openai", [], "retired")], { env: { OPENAI_API_KEY: "k" }, fetchFn: fn });
   assert.equal(assessments[0].status, "retired");
 });
+
+test("DeepInfra's catalogue reports documented redirects and upcoming deprecations, without a key or probe", async () => {
+  // Shape of https://api.deepinfra.com/models/list (checked 2026-12-04): deprecated is a Unix timestamp or null.
+  const catalogue = [
+    { model_name: "google/gemma-2-9b-it", deprecated: 1743551605, replaced_by: "google/gemma-3-12b-it" },
+    { model_name: "microsoft/phi-4", deprecated: Date.parse("2026-12-31T12:00:00Z") / 1000, replaced_by: "google/gemma-4-26B-A4B-it" },
+    { model_name: "old/no-replacement", deprecated: 1743551605, replaced_by: null },
+    { model_name: "google/gemma-3-12b-it", deprecated: null, replaced_by: null },
+  ];
+  const { fn, calls } = mockFetch({ ...DI_LIST, "https://api.deepinfra.com/models/list": catalogue });
+  const list = [
+    a("gemma-2-9b-it", "google/gemma-2-9b-it", "open-weight", ["deepinfra"]),
+    a("microsoft/phi-4", "microsoft/phi-4", "open-weight", ["deepinfra"]),
+    a("old/no-replacement", "old/no-replacement", "open-weight", ["deepinfra"]),
+    a("google/gemma-3-12b-it", "google/gemma-3-12b-it", "open-weight", ["deepinfra"]),
+  ];
+  const { assessments } = await liveCheck(list, { env: {}, fetchFn: fn, today: "2026-12-04" });
+  assert.ok(calls.includes("https://api.deepinfra.com/models/list"));
+  const [gemma2, phi, noRepl, gemma3] = assessments;
+  assert.equal(gemma2.status, "redirected");
+  assert.equal(gemma2.servedAs, "google/gemma-3-12b-it");
+  assert.equal(gemma2.shutdown, "2025-04-01");
+  assert.match(gemma2.note!, /deprecated this model on 2025-04-01 and now forwards requests to "google\/gemma-3-12b-it"/);
+  assert.equal(phi.status, "retiring");
+  assert.equal(phi.daysLeft, 27);
+  assert.equal(phi.replacement, "google/gemma-4-26B-A4B-it");
+  assert.equal(noRepl.status, "flagged");
+  assert.equal(gemma3.status, "ok");
+
+  // With --probe, a documented redirect is confirmed against what is actually served.
+  const probeFn = async () => ({ served: "google/gemma-3-12b-it" });
+  const probed = await liveCheck([a("gemma-2-9b-it", "google/gemma-2-9b-it", "open-weight", ["deepinfra"])], { env: {}, fetchFn: fn, today: "2026-12-04", probe: true, probeFn });
+  assert.match(probed.assessments[0].note!, /Confirmed by probe: "google\/gemma-3-12b-it" answered/);
+});

@@ -48,7 +48,7 @@ export async function scanCore(o: ScanOptions): Promise<ScanOutput> {
   let live: ProviderResult[] = [];
   if (o.live || o.probe) {
     const repoHosts = [...new Set(findings.flatMap((f) => f.hosts))] as Host[];
-    ({ assessments: models, results: live } = await liveCheck(models, { only: o.providers, repoHosts, probe: !!o.probe }));
+    ({ assessments: models, results: live } = await liveCheck(models, { only: o.providers, repoHosts, probe: !!o.probe, today }));
   }
   return { root, today, calendar, models: sortAssessments(models), live };
 }
@@ -60,7 +60,7 @@ export const FAIL_LEVELS: Record<string, string[]> = {
 };
 
 export function scanJson(s: ScanOutput): object {
-  return { root: s.root, today: s.today, calendarUpdated: s.calendar.updated, models: s.models, live: s.live.map((r) => ({ provider: r.provider, ok: r.ok, skipped: r.skipped, error: r.error, listed: r.models?.size })) };
+  return { root: s.root, today: s.today, calendarUpdated: s.calendar.updated, models: s.models, live: s.live.map((r) => ({ provider: r.provider, ok: r.ok, skipped: r.skipped, error: r.error, listed: r.listed ?? r.models?.size })) };
 }
 
 /* ------------------------------------------------------------------ run */

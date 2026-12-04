@@ -56,7 +56,7 @@ npx modelshift run --from openai:gpt-4o-2024-08-06 --to openai:gpt-6-luna --html
 ## Why this exists
 
 - **Scheduled retirements.** OpenAI shuts down the GPT-4o, GPT-4o mini, GPT-4.1 and GPT-4.1 mini API snapshots on **14 January 2027**. Anthropic, Google, AWS Bedrock and others retire models every few months. When a model goes, apps either break or start behaving differently.
-- **Silent removals and swaps.** Some inference hosts publish no deprecation page, and their model lists carry no deprecation field. When they retire a model, requests may start failing, or may be **quietly answered by a different model**. In November 2026, DeepInfra was answering requests for `gemma-2-9b-it` with `gemma-3-12b-it`, and requests for `Meta-Llama-3-8B-Instruct` with `Llama-4-Scout-17B-16E-Instruct`. The only clue was the `model` field in each response.
+- **Silent swaps.** When some inference hosts retire a model, they keep accepting its name and **answer with a different model**. DeepInfra does this by design: after a model's deprecation date, requests are forwarded to a replacement. On 4 December 2026, requests for `google/gemma-2-9b-it` (deprecated April 2025) were answered by `gemma-3-12b-it`, and requests for `Meta-Llama-3-8B-Instruct` (deprecated May 2026) by `Llama-4-Scout-17B-16E-Instruct`: HTTP 200, no warning header, and the only clue in the response was its `model` field. The deprecation is announced by email to recent users and recorded in the host's catalogue, which is easy to miss when the code was written months earlier, and DeepInfra deprecated 81 models in the 90 days before that check. See [the evidence](examples/deepinfra-silent-redirect).
 - **"Just switch to the new one" is risky.** Prompts are tuned to the model they were written for. A newer, bigger or cheaper model can break your JSON format, call different tools, refuse more, or answer differently in ways that matter to your users. Re-testing by hand is slow, and eyeballing a few outputs can't tell a real change from the model's normal randomness.
 
 `modelshift` is built for exactly this job: migrating from one model to another. It is vendor-neutral, works with closed and open-weight models, and is careful never to claim more certainty than the data supports.
@@ -104,7 +104,7 @@ npx modelshift scan
     replacement: gpt-5.6-sol
     used at: config/.env.example:1
 
-● SILENTLY REDIRECTED (probe)  meta-llama/meta-llama-3-8b-instruct
+● SILENTLY REDIRECTED  meta-llama/meta-llama-3-8b-instruct
     actually served: meta-llama/Llama-4-Scout-17B-16E-Instruct
     used at: audit_pipeline.py:28
 
@@ -731,7 +731,7 @@ Problems during testing (1, 1 stopped part of the test):
 |---|---|---|---|
 | **ALREADY SHUT DOWN** | red | Past its published shutdown date. Calls are failing or will soon. | calendar |
 | **NOT SERVED ANYMORE (probe)** | red | The host returned model-not-found for a real request. | `--probe` |
-| **SILENTLY REDIRECTED (probe)** | red | The host answered a real request with a different model under this name. Your app isn't running the model it names. | `--probe` |
+| **SILENTLY REDIRECTED** | red | The host answers requests for this name with a different model: seen in a real request (`--probe`), or recorded in the host's catalogue (DeepInfra, `--live`). Your app isn't running the model it names. | `--live`, `--probe` |
 | **NOT IN MODEL LIST (live)** | yellow | Missing from the host's model list today. Run `--probe` to see whether it fails or is redirected. On Bedrock, it may just not be offered in your region. | `--live` |
 | **DEPRECATED BY PROVIDER (live)** | yellow | The provider's model list marks it deprecated or with an expiry date (for Bedrock, the LEGACY status). | `--live` |
 | **RETIRING** | yellow | Has a published shutdown date in the future. The number of days left is shown. | calendar |
@@ -747,7 +747,7 @@ Each entry shows the replacement the provider recommends (when there is one), ev
    - **Azure OpenAI** retires models on its own schedule: sometimes months after OpenAI's own API (`gpt-4o-2024-08-06`: 14 Apr 2027 vs 14 Jan 2027), sometimes before it (`o3-2025-04-16`: 19 Nov 2026 vs 11 Dec 2026). A file that talks to Azure (an `AzureOpenAI` client, an `openai.azure.com` endpoint, `AZURE_OPENAI_*` settings and the like) gets Azure's date; an ID used both ways gets OpenAI's date with Azure's in the note. Every Azure model has a retirement date, so the calendar lists Azure models that are deprecated, legacy or preview, or retire within about six months.
    - **Bedrock** end-of-life dates can differ by Region: the calendar uses the earliest and the note lists the others. Cross-Region inference profile IDs (`us.anthropic...`, `eu.`, `global.`) are looked up without the prefix.
    - A [weekly job](.github/workflows/calendar-check.yml) compares every source page with what the calendar was last built from and opens an issue when model IDs or dates appear or disappear.
-3. **Live check (`--live`).** Each relevant provider's model-list endpoint is read with your key. An open-weight ID is only checked against hosts your code actually references, because ID formats differ between hosts and guessing would cause false alarms.
+3. **Live check (`--live`).** Each relevant provider's model-list endpoint is read with your key. An open-weight ID is only checked against hosts your code actually references, because ID formats differ between hosts and guessing would cause false alarms. For DeepInfra, modelshift also reads its public catalogue (no key needed), which records each model's deprecation date and the model requests are forwarded to afterwards: a past date is reported as **silently redirected**, and a future one as **retiring**, with the date and replacement, before the switch happens.
 4. **Probe (`--probe`).** For models missing from a list, modelshift sends one request with a 1-token answer and reads the `model` field the host reports. The result is *missing* (a real model-not-found), *silently redirected* (another model answered), or *still served* (only missing from the list). Each probe costs a fraction of a cent.
 
 <a id="fail-on-levels"></a>

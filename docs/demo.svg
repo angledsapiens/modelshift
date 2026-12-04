@@ -10,7 +10,7 @@
 <g id="cur"><rect class="cursor" x="36.9" y="40" width="8.4" height="17" fill="#e6edf3"/></g>
 <text class="t l0" x="20" y="92"><tspan class="w b">modelshift scan  ~/support-app  (calendar updated 2026-11-24)</tspan></text>
 <text class="t l1" x="20" y="112"><tspan class="d"></tspan></text>
-<text class="t l2" x="20" y="132"><tspan class="r">● SILENTLY REDIRECTED</tspan><tspan class="w"> (probe)  meta-llama/meta-llama-3-8b-instruct</tspan></text>
+<text class="t l2" x="20" y="132"><tspan class="r">● SILENTLY REDIRECTED</tspan><tspan class="w">  meta-llama/meta-llama-3-8b-instruct</tspan></text>
 <text class="t l3" x="20" y="152">    <tspan class="d">actually served: </tspan><tspan class="r">meta-llama/Llama-4-Scout-17B-16E-Instruct</tspan></text>
 <text class="t l4" x="20" y="172"><tspan class="d">    deepinfra silently serves "meta-llama/Llama-4-Scout-17B-16E-Instruct" when you ask for this</tspan></text>
 <text class="t l5" x="20" y="192"><tspan class="d">    model. Your app is not running the model it names: behaviour, quality and cost may have</tspan></text>

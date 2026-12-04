@@ -18,13 +18,14 @@ Usage:
   modelshift mcp                          Start an MCP server (stdio) so agents can scan and test migrations
 
 scan options:
-  --live                 Also query providers' live model lists (catches silent removals, e.g. DeepInfra).
+  --live                 Also query providers' live model lists (catches removals, and DeepInfra's scheduled
+                         and past redirects from its public catalogue).
                          Uses OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY,
                          DEEPINFRA_API_KEY, TOGETHER_API_KEY, FIREWORKS_API_KEY, GROQ_API_KEY,
                          OPENROUTER_API_KEY and AWS credentials (Bedrock) when set. Keys are only sent
                          to their own provider.
   --probe                With --live: send one 1-token request per unlisted model to see if it fails (404)
-                         or is SILENTLY REDIRECTED to a different model (e.g. DeepInfra swaps retired models).
+                         or is SILENTLY REDIRECTED to a different model (e.g. DeepInfra forwards retired models).
   --providers a,b        Limit live checks (${PROVIDERS.map((p) => p.name).join(", ")}).
   --json | --markdown    Machine-readable output / PR-comment summary.
   --fail-on <level>      Exit 1 if anything at or above: retired | retiring | any.
